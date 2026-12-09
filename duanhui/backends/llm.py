@@ -229,6 +229,19 @@ def _extract_json_array(content: str) -> List[RawSpot]:
     return [p for p in parsed if isinstance(p, dict)]
 
 
+def _json_body(resp: object, *, name: str) -> object:
+    """Parse a 2xx response body as JSON, or fail as a clear ``RuntimeError``.
+
+    ``resp.json()`` raises ``json.JSONDecodeError`` (a ``ValueError``) on an
+    HTML/truncated 200 body — not a ``RuntimeError``, so it used to escape the
+    CLI's clean-error guards as a raw traceback.
+    """
+    try:
+        return resp.json()  # type: ignore[attr-defined]
+    except ValueError as exc:
+        raise RuntimeError(f"{name}: response was not valid JSON: {exc}") from exc
+
+
 def _dig(data: object, *path: object) -> object:
     """Safely walk a nested dict/list response, returning ``None`` on any miss.
 
@@ -276,14 +289,17 @@ class _OpenAICompatBackend(LLMBackend):
 
     @staticmethod
     def _post(client, url: str, *, name: str, **kwargs):
-        """POST JSON and validate the response, mirroring the image side.
+        """POST JSON and return its parsed body, mirroring the image side.
 
         ``raise_for_status`` on a 4xx/5xx (a 401 expired key, 429 rate limit, or
         500 provider outage) raises ``httpx.HTTPStatusError``, which is not a
         ``RuntimeError`` and so escaped the CLI's ``except RuntimeError`` guard
-        as an opaque traceback. This wraps the POST so a failed request surfaces
-        as a clear ``RuntimeError`` instead — symmetric with the image backends'
-        ``_fetch_image_bytes`` / ``_post_json`` helpers.
+        as an opaque traceback. The body is parsed here too: a 200 whose body is
+        an HTML/truncated gateway page raised ``json.JSONDecodeError`` (a
+        ``ValueError``, likewise not a ``RuntimeError``) from ``resp.json()``.
+        Both failures now surface as a clear ``RuntimeError``.
+
+        Returns the parsed JSON body (previously the raw response).
         """
         import httpx  # deferred: keyless path must import without httpx errors
 
@@ -292,7 +308,7 @@ class _OpenAICompatBackend(LLMBackend):
             resp.raise_for_status()
         except httpx.HTTPError as exc:
             raise RuntimeError(f"{name}: LLM request failed: {exc}") from exc
-        return resp
+        return _json_body(resp, name=name)
 
     def plan(
         self,
@@ -326,14 +342,13 @@ class _OpenAICompatBackend(LLMBackend):
             "Content-Type": "application/json",
         }
         with httpx.Client(timeout=self._timeout) as client:
-            resp = self._post(
+            data = self._post(
                 client,
                 f"{self.base_url.rstrip('/')}/chat/completions",
                 name=self.name,
                 json=body,
                 headers=headers,
             )
-            data = resp.json()
         # Walk the response safely: CN providers frequently return a
         # 200-with-error-body (no ``choices``), an empty ``choices`` list, or a
         # ``null`` ``content`` (refusal/filtered turn) — each of which used to

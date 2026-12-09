@@ -137,9 +137,22 @@ def _render_annotated_md(
     for spot in styled_spots:
         by_segment.setdefault(spot.after_segment_idx, []).append(spot)
 
+    title = article_title.strip()
+    # ``segment_article`` keeps a leading Markdown H1 as its own segment and the
+    # CLI derives the article title from exactly that H1, so emitting the title
+    # up top *and* the first segment printed it twice. The synthetic heading
+    # stays (the document should open with the title); the first segment's text
+    # is skipped when it is that same heading, while its marker is still placed.
+    first_is_title = bool(
+        segments
+        and title
+        and segments[0].is_heading
+        and segments[0].text == title
+    )
+
     lines: List[str] = []
-    if article_title:
-        lines.append(f"# {article_title}")
+    if title:
+        lines.append(f"# {title}")
         lines.append("")
     lines.append(
         f"> 本文由「段绘」自动配图：共 {len(styled_spots)} 张同风格插图，"
@@ -149,8 +162,9 @@ def _render_annotated_md(
     lines.append("")
 
     for seg in segments:
-        lines.append(seg.text)
-        lines.append("")
+        if not (first_is_title and seg.idx == 0):
+            lines.append(seg.text)
+            lines.append("")
         for spot in by_segment.get(seg.idx, []):
             rel = f"{images_subdir}/{spot.filename}"
             lines.append(

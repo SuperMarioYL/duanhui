@@ -161,10 +161,16 @@ class Config(BaseModel):
         path = path or default_config_path()
         file_data = _read_yaml(path)
 
-        llm_backend = str(file_data.get("llm_backend") or DEFAULT_LLM_BACKEND).strip()
+        # Backend names are case-insensitive everywhere else (is_valid_* /
+        # make_*_backend lowercase them), so canonicalise once here: the
+        # env-key lookup below is otherwise case-sensitive and a mixed-case
+        # name silently missed its key and degraded the run to mock.
+        llm_backend = str(
+            file_data.get("llm_backend") or DEFAULT_LLM_BACKEND
+        ).strip().lower()
         image_backend = str(
             file_data.get("image_backend") or DEFAULT_IMAGE_BACKEND
-        ).strip()
+        ).strip().lower()
 
         # Keys: env var wins over the (optional) inline key in the YAML file.
         llm_key = _resolve_key(

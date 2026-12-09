@@ -35,7 +35,28 @@ __all__ = [
     "JimengBackend",
     "SeeDreamBackend",
     "RenderedImage",
+    "verify_rendered_image",
 ]
+
+
+def verify_rendered_image(rendered: "RenderedImage") -> None:
+    """Raise ``RuntimeError`` unless ``rendered.path`` is a non-empty file.
+
+    A backend can return a :class:`RenderedImage` without having written the
+    file (or after writing a zero-byte one). Counting that as a rendered
+    illustration made the CLI report a complete batch — ``已渲染 N 张插图`` +
+    ``导出完成`` — for a run that produced no image, so every batch/cover render
+    verifies the artifact it is about to report.
+    """
+    path = rendered.path
+    try:
+        usable = path.is_file() and path.stat().st_size > 0
+    except OSError:
+        usable = False
+    if not usable:
+        raise RuntimeError(
+            f"backend produced no image at {path} — refusing to report it as rendered"
+        )
 
 
 class RenderedImage:
@@ -85,13 +106,34 @@ class ImageBackend(ABC):
         rendered: List[RenderedImage] = []
         for spot in spots:
             target = out_dir / spot.filename
-            rendered.append(self.render(spot, target))
+            image = self.render(spot, target)
+            verify_rendered_image(image)
+            rendered.append(image)
         return rendered
 
 
 # --------------------------------------------------------------------------- #
 # Mock backend — the keyless, deterministic m2 engine (stdlib-only PNG writer).
 # --------------------------------------------------------------------------- #
+
+
+# Magic prefixes for the image formats the providers return. A 200 response can
+# still be an empty body or an HTML/JSON gateway error page; writing that out
+# produced a zero-byte or corrupt ``.png`` that the pipeline counted as a
+# rendered illustration.
+_IMAGE_MAGIC = (
+    b"\x89PNG\r\n\x1a\n",  # PNG
+    b"\xff\xd8\xff",  # JPEG (JFIF / Exif)
+    b"GIF87a",
+    b"GIF89a",
+)
+
+
+def _looks_like_image(data: bytes) -> bool:
+    """Whether ``data`` starts with a recognised image-format signature."""
+    if data.startswith(_IMAGE_MAGIC):
+        return True
+    return data.startswith(b"RIFF") and data[8:12] == b"WEBP"
 
 
 def _png_chunk(tag: bytes, data: bytes) -> bytes:
@@ -212,6 +254,11 @@ class _HttpImageBackend(ImageBackend):
     def render(self, spot: StyledSpot, out_path: Path) -> RenderedImage:
         out_path.parent.mkdir(parents=True, exist_ok=True)
         data = self._request_image(spot)
+        if not _looks_like_image(data):
+            raise RuntimeError(
+                f"{self.name}: provider returned {len(data)} bytes that are not "
+                "a usable image (empty body or a gateway error page)"
+            )
         out_path.write_bytes(data)
         return RenderedImage(path=out_path, spot=spot)
 
@@ -240,13 +287,17 @@ class _HttpImageBackend(ImageBackend):
 
     @staticmethod
     def _post_json(client, url: str, *, name: str, **kwargs):
-        """POST to a text-to-image endpoint and validate the response.
+        """POST to a text-to-image endpoint and return its parsed JSON body.
 
         Mirrors :meth:`_fetch_image_bytes`: ``raise_for_status`` on a 4xx/5xx (a
         401 expired key, 429 rate limit, or 500 provider outage) raises
         ``httpx.HTTPStatusError``, which is not a ``RuntimeError`` and so escaped
-        the CLI's ``except RuntimeError`` guard as an opaque traceback. This wraps
-        the POST so a failed request surfaces as a clear ``RuntimeError`` instead.
+        the CLI's ``except RuntimeError`` guard as an opaque traceback. The body
+        is parsed here too: a 200 whose body is an HTML/truncated gateway page
+        raised ``json.JSONDecodeError`` (a ``ValueError``, likewise not a
+        ``RuntimeError``) from each caller's ``resp.json()``. Both failures now
+        surface as a clear ``RuntimeError``, and there is one parse path per
+        family.
         """
         import httpx  # deferred: keyless path must import without httpx errors
 
@@ -255,7 +306,7 @@ class _HttpImageBackend(ImageBackend):
             resp.raise_for_status()
         except httpx.HTTPError as exc:
             raise RuntimeError(f"{name}: request failed: {exc}") from exc
-        return resp
+        return _json_body(resp, name=name)
 
     @staticmethod
     def _aspect_size(spot: StyledSpot, long_edge: int = 1280) -> str:
@@ -317,10 +368,9 @@ class TongyiWanxiangBackend(_HttpImageBackend):
             "X-DashScope-Async": "enable",
         }
         with httpx.Client(timeout=self._timeout) as client:
-            resp = self._post_json(
+            data = self._post_json(
                 client, self._ENDPOINT, name=self.name, json=body, headers=headers
             )
-            data = resp.json()
             # A sync-style result URL would already be present; otherwise async
             # mode returns a task_id to poll until the image is ready.
             url = _dig(data, "output", "results", 0, "url")
@@ -352,7 +402,7 @@ class TongyiWanxiangBackend(_HttpImageBackend):
                 raise RuntimeError(
                     f"{self.name}: task poll failed: {exc}"
                 ) from exc
-            data = resp.json()
+            data = _json_body(resp, name=self.name)
             status = _dig(data, "output", "task_status")
             if status == "SUCCEEDED":
                 url = _dig(data, "output", "results", 0, "url")
@@ -384,10 +434,10 @@ class KlingBackend(_HttpImageBackend):
         }
         headers = {"Authorization": f"Bearer {self._api_key}"}
         with httpx.Client(timeout=self._timeout) as client:
-            resp = self._post_json(
+            data = self._post_json(
                 client, self._ENDPOINT, name=self.name, json=body, headers=headers
             )
-            url = _dig(resp.json(), "data", 0, "url")
+            url = _dig(data, "data", 0, "url")
             if not url:
                 raise RuntimeError(f"{self.name}: no image url in response")
             return self._fetch_image_bytes(client, url, name=self.name)
@@ -405,10 +455,10 @@ class JimengBackend(_HttpImageBackend):
         body = {"prompt": spot.prompt, "size": self._aspect_size(spot), "seed": spot.seed}
         headers = {"Authorization": f"Bearer {self._api_key}"}
         with httpx.Client(timeout=self._timeout) as client:
-            resp = self._post_json(
+            data = self._post_json(
                 client, self._ENDPOINT, name=self.name, json=body, headers=headers
             )
-            url = _dig(resp.json(), "data", "image_urls", 0)
+            url = _dig(data, "data", "image_urls", 0)
             if not url:
                 raise RuntimeError(f"{self.name}: no image url in response")
             return self._fetch_image_bytes(client, url, name=self.name)
@@ -436,16 +486,29 @@ class SeeDreamBackend(_HttpImageBackend):
             "Content-Type": "application/json",
         }
         with httpx.Client(timeout=self._timeout) as client:
-            resp = self._post_json(
+            data = self._post_json(
                 client, self._ENDPOINT, name=self.name, json=body, headers=headers
             )
-            b64 = _dig(resp.json(), "data", 0, "b64_json")
+            b64 = _dig(data, "data", 0, "b64_json")
             if b64:
                 return base64.b64decode(b64)
-            url = _dig(resp.json(), "data", 0, "url")
+            url = _dig(data, "data", 0, "url")
             if url:
                 return self._fetch_image_bytes(client, url, name=self.name)
             raise RuntimeError(f"{self.name}: no image payload in response")
+
+
+def _json_body(resp: object, *, name: str) -> object:
+    """Parse a 2xx response body as JSON, or fail as a clear ``RuntimeError``.
+
+    ``resp.json()`` raises ``json.JSONDecodeError`` (a ``ValueError``) on an
+    HTML/truncated 200 body — not a ``RuntimeError``, so it used to escape the
+    CLI's clean-error guards as a raw traceback.
+    """
+    try:
+        return resp.json()  # type: ignore[attr-defined]
+    except ValueError as exc:
+        raise RuntimeError(f"{name}: response was not valid JSON: {exc}") from exc
 
 
 def _dig(data: object, *path: object) -> object:

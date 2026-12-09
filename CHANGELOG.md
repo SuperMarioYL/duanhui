@@ -7,6 +7,41 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.8.0] - 2026-12-10
+
+### Fixed
+- **a render that produced no usable image is no longer written, counted or
+  reported as success**: the real image adapters wrote whatever the provider
+  returned (`duanhui/backends/image.py`, `_HttpImageBackend.render`) after
+  validating only the HTTP status, so a 200 with an empty body or a gateway
+  HTML/JSON error page became a 0-byte or corrupt `.png`; `render_batch`
+  counted the returned `RenderedImage` regardless, and a run that produced no
+  image still printed `已渲染 N 张插图` + `导出完成` with exit 0. The payload is
+  now checked against the PNG/JPEG/GIF/WEBP signatures before writing, and
+  `render_batch` / `render_cover` verify each artifact is a non-empty file
+  (`verify_rendered_image`). The CLI's existing `except RuntimeError` guard
+  turns it into a red `渲染失败` message + exit 1.
+- **a 200 response with a non-JSON provider body no longer escapes as a raw
+  traceback**: the shared POST helpers (`_post_json` in
+  `duanhui/backends/image.py`, `_post` in `duanhui/backends/llm.py`) validated
+  the status but not the body, and every caller's `resp.json()` was unguarded —
+  a proxy/gateway that answered 200 with HTML or a truncated body raised
+  `json.JSONDecodeError` (a `ValueError`, not a `RuntimeError`) and escaped the
+  CLI's clean-error guards. The helpers now parse and return the JSON body,
+  converting a decode failure into a clear `RuntimeError`; the tongyi task-poll
+  GET and all four image adapters use that one parse path.
+- **a mixed-case backend name in config no longer loses its environment API
+  key**: `Config.load` looked the key up with the configured spelling
+  (`ENV_LLM_KEYS.get("DeepSeek")`), while every other consumer lowercases the
+  name, so `llm_backend: DeepSeek` with `DEEPSEEK_API_KEY` exported silently
+  degraded to the keyless mock. Backend names are now canonicalised to
+  `.strip().lower()` once at the load boundary (LLM and image families).
+- **`annotated.md` no longer prints the article title twice**: the export
+  prepended `# {article_title}` and then emitted the first segment, which for a
+  normal H1-led article is that same heading (the CLI derives the title from
+  it). The first segment's duplicate text is skipped while its illustration
+  marker is still placed; the document still opens with the title once.
+
 ## [0.7.0] - 2026-11-03
 
 ### Fixed
@@ -197,7 +232,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `duanhui` CLI with `run`, `init`, and `--dry-run`, a keyless end-to-end test
   suite, and a bilingual (简体中文 / English) README.
 
-[Unreleased]: https://github.com/SuperMarioYL/duanhui/compare/v0.7.0...HEAD
+[Unreleased]: https://github.com/SuperMarioYL/duanhui/compare/v0.8.0...HEAD
+[0.8.0]: https://github.com/SuperMarioYL/duanhui/releases/tag/v0.8.0
 [0.7.0]: https://github.com/SuperMarioYL/duanhui/releases/tag/v0.7.0
 [0.6.0]: https://github.com/SuperMarioYL/duanhui/releases/tag/v0.6.0
 [0.5.0]: https://github.com/SuperMarioYL/duanhui/releases/tag/v0.5.0

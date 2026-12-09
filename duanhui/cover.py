@@ -29,7 +29,11 @@ from typing import List, Optional, Sequence
 
 from pydantic import BaseModel, Field, field_validator
 
-from duanhui.backends.image import ImageBackend, RenderedImage
+from duanhui.backends.image import (
+    ImageBackend,
+    RenderedImage,
+    verify_rendered_image,
+)
 from duanhui.segment import Segment, SegmentRole
 from duanhui.style import StyleLock, StyledSpot, load_style_pack
 
@@ -151,7 +155,11 @@ def render_cover(
     out_dir = Path(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
     target = out_dir / COVER_FILENAME
-    return image_backend.render(styled, target)
+    rendered = image_backend.render(styled, target)
+    # A cover render that produced no file must not be reported as a rendered
+    # cover in the export bundle.
+    verify_rendered_image(rendered)
+    return rendered
 
 
 def export_cover(

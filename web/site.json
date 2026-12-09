@@ -10,7 +10,7 @@
   },
   "meta": {
     "visual_profile": "neon-particle",
-    "content_version": "0.7.0",
+    "content_version": "0.8.0",
     "demo_source": "docs/demo-results.json"
   },
   "hero": {
@@ -139,15 +139,15 @@
           "en": "Capabilities and integration"
         },
         "body": {
-          "zh": "placement_map 记录每张图的段落索引、prompt 和 seed，annotated.md 给作者定位提示。共享 seed 与前缀是一种控制输入的方式，不能单独保证不同模型输出同一视觉风格。",
-          "en": "placement_map records paragraph indices, prompts and seeds, while annotated.md guides placement. Shared seeds and preambles control inputs but do not by themselves guarantee a uniform visual style across model outputs."
+          "zh": "placement_map 记录每张图的段落索引、prompt 和 seed，annotated.md 给作者定位提示。渲染出的文件会先校验为非空图片，空响应或错误页不会被当作已完成的插图。共享 seed 与前缀是一种控制输入的方式，不能单独保证不同模型输出同一视觉风格。",
+          "en": "placement_map records paragraph indices, prompts and seeds, while annotated.md guides placement. Rendered files are checked to be non-empty images, so an empty response or error page is not counted as a finished illustration. Shared seeds and preambles control inputs but do not by themselves guarantee a uniform visual style across model outputs."
         },
         "image": {
           "light": "/assets/presentation/integrations-light.svg",
           "dark": "/assets/presentation/integrations-dark.svg",
           "alt": {
-            "zh": "placement_map 记录每张图的段落索引、prompt 和 seed，annotated.md 给作者定位提示。共享 seed 与前缀是一种控制输入的方式，不能单独保证不同模型输出同一视觉风格。",
-            "en": "placement_map records paragraph indices, prompts and seeds, while annotated.md guides placement. Shared seeds and preambles control inputs but do not by themselves guarantee a uniform visual style across model outputs."
+            "zh": "placement_map 记录每张图的段落索引、prompt 和 seed，annotated.md 给作者定位提示。渲染出的文件会先校验为非空图片，空响应或错误页不会被当作已完成的插图。共享 seed 与前缀是一种控制输入的方式，不能单独保证不同模型输出同一视觉风格。",
+            "en": "placement_map records paragraph indices, prompts and seeds, while annotated.md guides placement. Rendered files are checked to be non-empty images, so an empty response or error page is not counted as a finished illustration. Shared seeds and preambles control inputs but do not by themselves guarantee a uniform visual style across model outputs."
           },
           "mobile": {
             "light": "/assets/presentation/integrations-mobile-light.svg",
@@ -251,7 +251,7 @@
     }
   ],
   "footer": {
-    "tag": "0.7.0 · Python 3.12+ · Apache-2.0"
+    "tag": "0.8.0 · Python 3.12+ · Apache-2.0"
   },
-  "content_version": "0.7.0"
+  "content_version": "0.8.0"
 }
